@@ -1280,6 +1280,69 @@ class BedrockProxyIntegrationTest {
     }
 
     @Test
+    void converseStream_toolCallWithEmptyArguments_emitsEmptyObjectInput() {
+        nextResponseBody.set("""
+            data: {"choices":[{"delta":{"role":"assistant"}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_empty","function":{"name":"ping","arguments":""}}]}}]}
+
+            data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+
+            data: [DONE]
+            """);
+
+        String body = given()
+            .contentType("application/json")
+            .header("Authorization", AUTH_HEADER)
+            .body("""
+                {"messages": [{"role": "user", "content": [{"text": "ping"}]}]}
+                """)
+        .when()
+            .post("/model/" + BEDROCK_PROXY_MAPPED_MODEL_ID + "/converse-stream")
+        .then()
+            .statusCode(200)
+            .extract().body().asString();
+
+        assertThat(body, containsString("contentBlockStart"));
+        assertThat(body, containsString("call_empty"));
+        assertThat(body, containsString("ping"));
+        assertThat(body, containsString("\"input\":\"{}\""));
+        assertThat(body, containsString("tool_use"));
+        assertThat(body, Matchers.not(containsString("modelStreamErrorException")));
+    }
+
+    @Test
+    void converseStream_toolCallCutOffBeforeArguments_isDropped() {
+        nextResponseBody.set("""
+            data: {"choices":[{"delta":{"role":"assistant"}}]}
+
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_cutoff","function":{"name":"ping","arguments":""}}]}}]}
+
+            data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+
+            data: [DONE]
+            """);
+
+        String body = given()
+            .contentType("application/json")
+            .header("Authorization", AUTH_HEADER)
+            .body("""
+                {"messages": [{"role": "user", "content": [{"text": "ping"}]}]}
+                """)
+        .when()
+            .post("/model/" + BEDROCK_PROXY_MAPPED_MODEL_ID + "/converse-stream")
+        .then()
+            .statusCode(200)
+            .extract().body().asString();
+
+        assertThat(body, containsString("messageStop"));
+        assertThat(body, containsString("max_tokens"));
+        assertThat(body, Matchers.not(containsString("call_cutoff")));
+        assertThat(body, Matchers.not(containsString("toolUse")));
+        assertThat(body, Matchers.not(containsString("modelStreamErrorException")));
+    }
+
+    @Test
     void converseStream_incompleteToolCallFragment_dropsFragmentAndCompletesNormally() {
         // The tool_calls delta never carries a "name" and its arguments never close into valid
         // JSON - a partial/corrupted fragment, not a usable tool_use block. It's dropped rather

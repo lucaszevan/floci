@@ -473,7 +473,7 @@ final class BedrockOpenAiTranslator {
                     mapper.createObjectNode().put("contentBlockIndex", 0));
         }
 
-        List<ToolCallAccumulator> validToolCalls = collectValidToolCalls(mapper, toolCalls);
+        List<ToolCallAccumulator> validToolCalls = collectValidToolCalls(mapper, toolCalls, finishReason);
         int blockIndex = anyContentDeltaWritten ? 1 : 0;
         for (ToolCallAccumulator acc : validToolCalls) {
             writeToolCalls(mapper, out, acc, blockIndex);
@@ -531,13 +531,20 @@ final class BedrockOpenAiTranslator {
                 mapper.createObjectNode().put("contentBlockIndex", blockIndex));
     }
 
-    private static List<ToolCallAccumulator> collectValidToolCalls(ObjectMapper mapper, Map<Integer, ToolCallAccumulator> toolCalls) {
+    private static List<ToolCallAccumulator> collectValidToolCalls(
+            ObjectMapper mapper, Map<Integer, ToolCallAccumulator> toolCalls, String finishReason) {
         // A tool_calls delta only becomes a usable toolUse block once it has a non-blank id,
         // a non-blank name, and arguments that actually form a JSON object - a partial or
         // truncated fragment (e.g. an id with no name, or unclosed argument JSON) is dropped
         // instead of being surfaced as a broken tool_use block with empty identity fields.
         List<ToolCallAccumulator> validToolCalls = new ArrayList<>();
         for (ToolCallAccumulator acc : toolCalls.values()) {
+            // Parameterless tools can arrive with blank arguments (""); normalize to "{}"
+            // unless finish_reason is "length", where the call was cut off before arguments.
+            if (acc.arguments.toString().isBlank() && !"length".equals(finishReason)) {
+                acc.arguments.setLength(0);
+                acc.arguments.append("{}");
+            }
             if (isUsableToolCall(mapper, acc)) {
                 validToolCalls.add(acc);
             } else {
